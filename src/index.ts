@@ -5,6 +5,7 @@ import { startFestivalWatcher } from "./festival.js";
 import { registerFestivalCommands } from "./festival-commands.js";
 import { registerRivalCommands } from "./rival-commands.js";
 import { startRivalWatcher } from "./rivals.js";
+import { loadSettings } from "./settings.js";
 
 async function main(): Promise<void> {
   const token = process.env.DISCORD_BOT_TOKEN;
@@ -18,6 +19,12 @@ async function main(): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[db] connection check failed: ${message}`);
+  }
+  // Before login: the command list registered on ready depends on it.
+  try {
+    await loadSettings();
+  } catch (err) {
+    console.error(`[settings] load failed, using defaults: ${err instanceof Error ? err.message : err}`);
   }
 
   const client = createClient();

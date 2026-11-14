@@ -28,6 +28,7 @@ import {
   RIVAL_REMOVE_PREFIX,
   setLink,
 } from "./rivals.js";
+import { rivalriesEnabled, setRivalriesEnabled } from "./settings.js";
 import { getTop10kInstruments, setTop10kInstruments } from "./top10k.js";
 
 // Each rivalry board is one leaderboard request a minute, so keep it bounded.
@@ -36,7 +37,7 @@ const DEFAULT_INSTRUMENT: Instrument = "Solo_Vocals";
 const RIVAL_COLOR = 0xff4d6d;
 const TOP10K_SELECT = "festtop10k";
 
-export const RIVAL_COMMANDS = [
+const ALL_RIVAL_COMMANDS = [
   new SlashCommandBuilder()
     .setName("link")
     .setDescription("Link your Epic account, for Fortnite Festival rivalries")
@@ -69,6 +70,62 @@ export const RIVAL_COMMANDS = [
     .setContexts(InteractionContextType.Guild, InteractionContextType.BotDM)
     .toJSON(),
 );
+
+// Owner-only switch for rivalries. Hidden from everyone but server admins,
+// and checked against the bot's owner on use.
+const RIVALRIES_TOGGLE = new SlashCommandBuilder()
+  .setName("rivalries")
+  .setDescription("Owner only: turn rivalries on or off")
+  .addStringOption((option) =>
+    option
+      .setName("state")
+      .setDescription("on or off")
+      .setRequired(true)
+      .addChoices({ name: "on", value: "on" }, { name: "off", value: "off" }),
+  )
+  .setDefaultMemberPermissions(0)
+  .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+  .setContexts(InteractionContextType.Guild, InteractionContextType.BotDM)
+  .toJSON();
+
+// /rival is only registered while rivalries are on.
+export function rivalCommands() {
+  const commands = ALL_RIVAL_COMMANDS.filter((c) => rivalriesEnabled() || c.name !== "rival");
+  return [...commands, RIVALRIES_TOGGLE];
+}
+
+async function isOwner(client: Client, userId: string): Promise<boolean> {
+  const application = await client.application!.fetch();
+  const owner = application.owner;
+  if (!owner) {
+    return false;
+  }
+  return "members" in owner ? owner.members.has(userId) : owner.id === userId;
+}
+
+async function handleToggle(interaction: ChatInputCommandInteraction): Promise<void> {
+  if (!(await isOwner(interaction.client, interaction.user.id))) {
+    await interaction.editReply({ content: "Only the bot's owner can do that." });
+    return;
+  }
+  const enabled = interaction.options.getString("state", true) === "on";
+  await setRivalriesEnabled(enabled);
+
+  // Add or remove /rival in place, leaving the other commands alone.
+  const commands = interaction.client.application.commands;
+  const existing = (await commands.fetch()).find((c) => c.name === "rival");
+  if (enabled && !existing) {
+    await commands.create(ALL_RIVAL_COMMANDS.find((c) => c.name === "rival")!);
+  } else if (!enabled && existing) {
+    await existing.delete();
+  }
+  console.log(`[rivals] turned ${enabled ? "on" : "off"} by ${interaction.user.id}`);
+  await interaction.editReply({
+    content: enabled
+      ? "⚔️ Rivalries are **on**. `/rival` is back and checks resume within a minute."
+      : "🏳️ Rivalries are **off**. `/rival` is removed, no checks or alerts run, and the weekly report skips them. Existing rivalries are kept.",
+  });
+}
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
@@ -213,7 +270,7 @@ async function handleTop10kSelect(interaction: StringSelectMenuInteraction): Pro
 export function registerRivalCommands(client: Client): void {
   client.on(Events.InteractionCreate, async (interaction) => {
     const isRivalCommand =
-      interaction.isChatInputCommand() && ["link", "rival", "top10k"].includes(interaction.commandName);
+      interaction.isChatInputCommand() && ["link", "rival", "top10k", "rivalries"].includes(interaction.commandName);
     const isTop10kSelect = interaction.isStringSelectMenu() && interaction.customId === TOP10K_SELECT;
     const isRemove = interaction.isButton() && interaction.customId.startsWith(`${RIVAL_REMOVE_PREFIX}:`);
     try {
@@ -236,6 +293,14 @@ export function registerRivalCommands(client: Client): void {
         await interaction.deferUpdate();
       } else if (interaction.isRepliable()) {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      }
+      if (interaction.isChatInputCommand() && interaction.commandName === "rivalries") {
+        await handleToggle(interaction);
+        return;
+      }
+      if (interaction.isChatInputCommand() && interaction.commandName === "rival" && !rivalriesEnabled()) {
+        await interaction.editReply({ content: "Rivalries are turned off right now." });
+        return;
       }
       if (!isEpicConfigured()) {
         await interaction.editReply({ content: "Rivalries need the bot's Epic login, which isn't set up." });

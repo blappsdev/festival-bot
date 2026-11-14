@@ -2,6 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Client, EmbedBuilder
 import { getPool } from "./db.js";
 import { type BoardScore, type EpicAccount, fetchAllTimeScores, INSTRUMENTS, type Instrument, isEpicConfigured } from "./epic.js";
 import { getTrack, type Track } from "./festival.js";
+import { rivalriesEnabled } from "./settings.js";
 import { buildTop10kEmbeds, clearTop10kRanks, ensureTop10kTables, saveTop10k, sweepTop10k, TOP_BOARD_SIZE } from "./top10k.js";
 
 // Rivalries: "tell me when <Epic player> passes my all-time score on <song>
@@ -271,6 +272,9 @@ export function buildRemoveRow(rivalryId: number): ActionRowBuilder<ButtonBuilde
 // covering everyone involved) and DM anyone whose rival just went from at or
 // below them to above them.
 async function checkRivalries(client: Client): Promise<void> {
+  if (!rivalriesEnabled()) {
+    return;
+  }
   const pool = getPool();
   const result = await pool.query(
     `SELECT r.*, l.epic_account_id, l.epic_display_name
@@ -373,14 +377,16 @@ function reportField(r: Rivalry, meName: string): { name: string; value: string 
 async function sendWeeklyReports(client: Client): Promise<void> {
   const pool = getPool();
   const boundary = lastReportBoundary(new Date());
+  // While rivalries are off, only /top10k picks make a report due.
+  const rivals = rivalriesEnabled();
   const due = await pool.query(
     `SELECT l.discord_user_id, l.epic_account_id, l.epic_display_name
      FROM epic_link l
      LEFT JOIN rivalry_report rr ON rr.discord_user_id = l.discord_user_id
      WHERE (rr.sent_at IS NULL OR rr.sent_at < $1)
-       AND (EXISTS (SELECT 1 FROM rivalry r WHERE r.discord_user_id = l.discord_user_id AND r.created_at < $1)
+       AND (($2::boolean AND EXISTS (SELECT 1 FROM rivalry r WHERE r.discord_user_id = l.discord_user_id AND r.created_at < $1))
          OR EXISTS (SELECT 1 FROM top10k_instrument t WHERE t.discord_user_id = l.discord_user_id AND t.created_at < $1))`,
-    [boundary],
+    [boundary, rivals],
   );
   if (due.rows.length === 0) {
     return;
@@ -399,7 +405,7 @@ async function sendWeeklyReports(client: Client): Promise<void> {
     if (top) {
       embeds.push(...buildTop10kEmbeds(top));
     }
-    const fields = (await listRivalries(userId)).map((r) => reportField(r, meName));
+    const fields = (rivals ? await listRivalries(userId) : []).map((r) => reportField(r, meName));
     for (let i = 0; i < fields.length; i += 25) {
       const embed = new EmbedBuilder().setColor(REPORT_COLOR).addFields(fields.slice(i, i + 25));
       if (i === 0) {
@@ -426,10 +432,12 @@ async function sendWeeklyReports(client: Client): Promise<void> {
          ON CONFLICT (discord_user_id) DO UPDATE SET sent_at = excluded.sent_at`,
         [userId, boundary],
       );
-      await pool.query(
-        "UPDATE rivalry SET week_my_rank = my_rank, week_rival_rank = rival_rank WHERE discord_user_id = $1",
-        [userId],
-      );
+      if (rivals) {
+        await pool.query(
+          "UPDATE rivalry SET week_my_rank = my_rank, week_rival_rank = rival_rank WHERE discord_user_id = $1",
+          [userId],
+        );
+      }
       if (top) {
         await saveTop10k(userId, top);
       }

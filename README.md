@@ -10,6 +10,7 @@ A Discord bot for Fortnite Festival. It DMs you when a song you follow enters th
 - `/subscriptions` lists your songs, each with an unsubscribe button, plus the new-song alerts toggle.
 - `/link epic:` links your Epic account by display name. Rivalries need it.
 - `/rival add player: song: [instrument]` starts a rivalry on one song's all-time board (instrument defaults to Vocals) and shows where you both stand. `/rival list` shows every rivalry with a button to stop each one. Up to 50 per person.
+- `/rivalries state:on|off` is owner-only (hidden from non-admins). Off removes `/rival`, stops the minute checks and alerts, and drops rivalries from the weekly report; existing rivalries are kept, and turning it back on resumes without a burst of stale alerts. The switch is stored in the `bot_setting` table, so it survives restarts.
 - `/top10k` picks which instruments (any of the 9, or none) go into your weekly top 10,000 summary. Nothing is on by default.
 - `/festival-preview` only exists when `FESTIVAL_PREVIEW=1`. It DMs you one of each alert, built from live data, for checking the design.
 
